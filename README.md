@@ -15,7 +15,7 @@ separate mode for digits or kanji.
 ## Use it
 
 ```sh
-blood pkg add github:rvben/qr.blood@v0.1.0
+blood pkg add github:rvben/qr.blood@v0.1.0 --name qr
 ```
 
 ```blood
@@ -37,7 +37,8 @@ code in the terminal: `make example`.
 ## Checks
 
 `make check` runs the lints and the tests, some of them against published worked examples. `make read` has 79 codes of
-all ten sizes read by Core Image, the decoder of macOS.
+all ten sizes read by Core Image, the decoder of macOS. `make installed` runs the example with the published version and
+the command above.
 
 Written from public descriptions of the format, not from the text of ISO/IEC 18004.
 

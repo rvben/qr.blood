@@ -1,7 +1,7 @@
 # Every check runs locally with the same command as in CI.
 BLOOD ?= blood
 
-.PHONY: check lint test read example
+.PHONY: check lint test read example installed
 
 check: lint test
 
@@ -26,3 +26,7 @@ example:
 	mkdir -p .build
 	cd example && $(BLOOD) build example.main -o ../.build/example --dev
 	.build/example
+
+# Uses the published version, with the command of the README. Run it after a release.
+installed:
+	./scripts/installed.sh $(BLOOD) .Stdio
