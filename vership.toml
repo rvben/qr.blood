@@ -1,0 +1,7 @@
+# Settings of the release tool, https://github.com/rvben/vership
+
+# The command in the README that adds the package.
+[[version_files]]
+glob = "README.md"
+search = "@v{prev}"
+replace = "@v{version}"
