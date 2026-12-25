@@ -1,0 +1,344 @@
+/// QR codes, versions 1 to 10 with error correction level M, which survives damage to about 15 percent.
+///
+/// The names follow the usual descriptions of the format: a module is one square, a version is a
+/// size, and a mask is a pattern that is laid over the data so that no part of it looks like the marks
+/// that a camera searches for.
+namespace qr
+
+/// The squares, row by row. Around it, `QUIET` squares have to stay light on every side.
+@derive(Eq, Show)
+pub struct Code { pub side: u64, pub dark: Vec<bool> }
+
+pub const QUIET: u64 = 4
+
+/// How a version splits its bytes into blocks: `ecc` bytes of error correction in each, and `short`
+/// blocks with `len` bytes of data before `long` ones with one more.
+@derive(Copy)
+priv struct Blocks { ecc: u64, short: u64, len: u64, long: u64 }
+
+priv const LARGEST: u64 = 10
+
+priv fn blocks_of(version: u64) -> Blocks {
+    match version {
+        1 => Blocks { ecc: 10, short: 1, len: 16, long: 0 }
+        2 => Blocks { ecc: 16, short: 1, len: 28, long: 0 }
+        3 => Blocks { ecc: 26, short: 1, len: 44, long: 0 }
+        4 => Blocks { ecc: 18, short: 2, len: 32, long: 0 }
+        5 => Blocks { ecc: 24, short: 2, len: 43, long: 0 }
+        6 => Blocks { ecc: 16, short: 4, len: 27, long: 0 }
+        7 => Blocks { ecc: 18, short: 4, len: 31, long: 0 }
+        8 => Blocks { ecc: 22, short: 2, len: 38, long: 2 }
+        9 => Blocks { ecc: 22, short: 3, len: 36, long: 2 }
+        _ => Blocks { ecc: 26, short: 4, len: 43, long: 1 }
+    }
+}
+
+priv fn Blocks.data(b: Blocks) -> u64 { b.short * b.len + b.long * (b.len + 1) }
+
+/// The rows and columns where the small marks have their middle.
+priv fn marks_of(version: u64) -> Vec<u64> {
+    match version {
+        1 => []
+        2 => [6, 18]
+        3 => [6, 22]
+        4 => [6, 26]
+        5 => [6, 30]
+        6 => [6, 34]
+        7 => [6, 22, 38]
+        8 => [6, 24, 42]
+        9 => [6, 26, 46]
+        _ => [6, 28, 50]
+    }
+}
+
+/// The QR code of a text in the smallest version. `.None` for an empty text and for one that is too long
+/// for the largest version: 311 characters out of `ALPHABET`, or 213 bytes of any other text.
+pub fn encode(text: str) -> Option<Code> {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() == 0 { return .None }
+    for version in 1..LARGEST + 1 {
+        let b = blocks_of(version)
+        if data_of(bytes, version, b.data()) is .Some(data) { return .Some(draw(version, spread(b, data))) }
+    }
+    .None
+}
+
+/// These take less room than other characters: two of them share 11 bits.
+priv const ALPHABET: [u8; 45] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+
+priv fn letter(b: u8) -> Option<u32> {
+    for i in 0..45u64 { if ALPHABET[i] == b { return .Some(i.to_u32()) } }
+    .None
+}
+
+priv struct Bits { bits: Vec<bool> }
+
+priv fn Bits.push(mut b: Bits, value: u32, count: u32) {
+    let left = count
+    while left > 0 {
+        left -= 1
+        b.bits.push((value >> left) & 1 == 1)
+    }
+}
+
+/// The text as `room` bytes with its mode, its length and the filling, or `.None` when it needs more.
+priv fn data_of(bytes: [u8], version: u64, room: u64) -> Option<Vec<u8>> {
+    // Not even the shortest form fits, and the length has its place in the field below.
+    if bytes.len() > 2 * room { return .None }
+    let b = Bits { bits: [] }
+    let big = version >= 10
+    if bytes.all({ x => letter(x) is .Some(_) }) {
+        b.push(2, 4)
+        b.push(bytes.len().to_u32(), if big { 11 } else { 9 })
+        let i = 0u64
+        while i < bytes.len() {
+            let first = letter(bytes[i])?
+            if i + 1 < bytes.len() { b.push(45 * first + letter(bytes[i + 1])?, 11) } else { b.push(first, 6) }
+            i += 2
+        }
+    } else {
+        b.push(4, 4)
+        b.push(bytes.len().to_u32(), if big { 16 } else { 8 })
+        for x in bytes { b.push(x.to_u32(), 8) }
+    }
+    if b.bits.len() > 8 * room { return .None }
+    // The end mark, as far as there is room for it, and then whole bytes.
+    b.push(0, std.num.min(8 * room - b.bits.len(), 4).to_u32())
+    while b.bits.len() % 8 != 0 { b.bits.push(false) }
+    let out: Vec<u8> = []
+    for i in 0..b.bits.len() / 8 {
+        let x = 0u8
+        for n in 0..8u64 { x = x << 1 | (if b.bits[8 * i + n] { 1 } else { 0 }) }
+        out.push(x)
+    }
+    let filling = 0xecu8
+    while out.len() < room {
+        out.push(filling)
+        filling = if filling == 0xec { 0x11 } else { 0xec }
+    }
+    .Some(out)
+}
+
+/// The product in the field with 256 elements, modulo x^8 + x^4 + x^3 + x^2 + 1.
+priv fn times(a: u8, b: u8) -> u8 {
+    let out = 0u32
+    let x = a.to_u32()
+    for i in 0..8u32 {
+        if (b.to_u32() >> i) & 1 == 1 { out ^= x }
+        x = x << 1
+        if x & 0x100 != 0 { x ^= 0x11d }
+    }
+    out.to_u8()
+}
+
+/// The product of (x - 2^i) for the first `count` numbers, without its first factor, which is 1.
+priv fn generator(count: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..count { out.push(0) }
+    if count == 0 { return out }
+    out[count - 1] = 1
+    let root = 1u8
+    for _ in 0..count {
+        for i in 0..count { out[i] = times(out[i], root) ^ (if i + 1 < count { out[i + 1] } else { 0 }) }
+        root = times(root, 2)
+    }
+    out
+}
+
+/// The error correction bytes of a block: what is left of it after the division by the generator.
+priv fn correction(data: [u8], divisor: Vec<u8>) -> Vec<u8> {
+    let work = data.to_vec()
+    for _ in divisor { work.push(0) }
+    for i in 0..data.len() {
+        let factor = work[i]
+        for j in 0..divisor.len() { work[i + 1 + j] ^= times(divisor[j], factor) }
+    }
+    work[data.len()..work.len()].to_vec()
+}
+
+/// All bytes in the order in which they are drawn: the first of every block, then the second ones.
+priv fn spread(b: Blocks, data: Vec<u8>) -> Vec<u8> {
+    let divisor = generator(b.ecc)
+    let blocks: Vec<Vec<u8>> = []
+    let checks: Vec<Vec<u8>> = []
+    let start = 0u64
+    for i in 0..b.short + b.long {
+        let end = start + (if i < b.short { b.len } else { b.len + 1 })
+        checks.push(correction(data[start..end], divisor))
+        blocks.push(data[start..end].to_vec())
+        start = end
+    }
+    let out: Vec<u8> = []
+    for i in 0..b.len + 1 { for k in blocks { if i < k.len() { out.push(k[i]) } } }
+    for i in 0..b.ecc { for k in checks { out.push(k[i]) } }
+    out
+}
+
+/// A code that is being drawn. `fixed` are the squares that carry no data.
+priv struct Sheet { side: u64, dark: Vec<bool>, fixed: Vec<bool> }
+
+priv fn Sheet.at(s: Sheet, row: u64, column: u64) -> bool { s.dark[row * s.side + column] }
+
+priv fn Sheet.fix(mut s: Sheet, row: u64, column: u64, dark: bool) {
+    s.dark[row * s.side + column] = dark
+    s.fixed[row * s.side + column] = true
+}
+
+priv fn far(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// One of the three large marks with its light border, as much of it as is on the sheet.
+priv fn Sheet.large_mark(mut s: Sheet, row: u64, column: u64) {
+    for r in 0..s.side {
+        for c in 0..s.side {
+            let ring = std.num.max(far(r, row), far(c, column))
+            if ring <= 4 { s.fix(r, c, ring != 2 && ring != 4) }
+        }
+    }
+}
+
+priv fn draw(version: u64, bytes: Vec<u8>) -> Code {
+    let side = 17 + 4 * version
+    let s = Sheet { side, dark: [], fixed: [] }
+    for _ in 0..side * side {
+        s.dark.push(false)
+        s.fixed.push(false)
+    }
+    for i in 0..side {
+        s.fix(6, i, i % 2 == 0)
+        s.fix(i, 6, i % 2 == 0)
+    }
+    s.large_mark(3, 3)
+    s.large_mark(3, side - 4)
+    s.large_mark(side - 4, 3)
+    let last = side - 7
+    for r in marks_of(version) {
+        for c in marks_of(version) {
+            // The large marks are in these corners.
+            if (r == 6 && c == 6) || (r == 6 && c == last) || (r == last && c == 6) { continue }
+            for y in 0..5u64 { for x in 0..5u64 { s.fix(r + y - 2, c + x - 2, std.num.max(far(y, 2), far(x, 2)) != 1) } }
+        }
+    }
+    s.format(0)
+    if version >= 7 { s.version(version) }
+    s.fill(bytes)
+    let best = 0u32
+    let least: Option<u64> = .None
+    for mask in 0..8u32 {
+        s.lay(mask)
+        s.format(mask)
+        let cost = s.cost()
+        let better = if least is .Some(l) { cost < l } else { true }
+        if better {
+            least = .Some(cost)
+            best = mask
+        }
+        s.lay(mask)
+    }
+    s.lay(best)
+    s.format(best)
+    Code { side, dark: s.dark }
+}
+
+/// `value` with the rest of its division by `divisor` behind it, as polynomials with bits for factors.
+priv fn with_rest(value: u32, divisor: u32, bits: u32) -> u32 {
+    let rest = value << bits
+    let i = 32u32
+    while i > bits {
+        i -= 1
+        if (rest >> i) & 1 == 1 { rest ^= divisor << (i - bits) }
+    }
+    value << bits | rest
+}
+
+/// The level and the mask, twice. The level M is 0.
+priv fn Sheet.format(mut s: Sheet, mask: u32) {
+    let bits = with_rest(mask, 0x537, 10) ^ 0x5412
+    let n = s.side
+    for i in 0..15u64 {
+        let on = (bits >> i.to_u32()) & 1 == 1
+        if i < 6 { s.fix(i, 8, on) } else if i < 8 { s.fix(i + 1, 8, on) } else if i == 8 { s.fix(8, 7, on) } else { s.fix(8, 14 - i, on) }
+        if i < 8 { s.fix(8, n - 1 - i, on) } else { s.fix(n + i - 15, 8, on) }
+    }
+    s.fix(n - 8, 8, true)
+}
+
+/// The version, twice.
+priv fn Sheet.version(mut s: Sheet, version: u64) {
+    let bits = with_rest(version.to_u32(), 0x1f25, 12)
+    for i in 0..18u64 {
+        let on = (bits >> i.to_u32()) & 1 == 1
+        s.fix(i / 3, s.side - 11 + i % 3, on)
+        s.fix(s.side - 11 + i % 3, i / 3, on)
+    }
+}
+
+/// Puts the bytes in: two columns at a time from the right, up and down in turns.
+priv fn Sheet.fill(mut s: Sheet, bytes: Vec<u8>) {
+    let next = 0u64
+    let up = true
+    let right = s.side - 1
+    loop {
+        for i in 0..s.side {
+            let row = if up { s.side - 1 - i } else { i }
+            for column in [right, right - 1] {
+                if s.fixed[row * s.side + column] || next >= 8 * bytes.len() { continue }
+                s.dark[row * s.side + column] = (bytes[next / 8].to_u32() >> (7 - next % 8).to_u32()) & 1 == 1
+                next += 1
+            }
+        }
+        up = !up
+        if right <= 1 { return }
+        right -= 2
+        // This column has the line of dots and no data.
+        if right == 6 { right = 5 }
+    }
+}
+
+/// Turns over the squares of a mask. Doing it again takes the mask off.
+priv fn Sheet.lay(mut s: Sheet, mask: u32) {
+    for r in 0..s.side {
+        for c in 0..s.side {
+            let on = match mask {
+                0 => (r + c) % 2 == 0
+                1 => r % 2 == 0
+                2 => c % 3 == 0
+                3 => (r + c) % 3 == 0
+                4 => (r / 2 + c / 3) % 2 == 0
+                5 => r * c % 2 + r * c % 3 == 0
+                6 => (r * c % 2 + r * c % 3) % 2 == 0
+                _ => ((r + c) % 2 + r * c % 3) % 2 == 0
+            }
+            let i = r * s.side + c
+            if on && !s.fixed[i] { s.dark[i] = !s.dark[i] }
+        }
+    }
+}
+
+/// How hard the code is to read: long lines of one color, blocks, parts that look like a large mark, and
+/// more of one color than of the other.
+priv fn Sheet.cost(s: Sheet) -> u64 {
+    let out = 0u64
+    let dark = 0u64
+    for r in 0..s.side {
+        for flip in [false, true] {
+            let run = 0u64
+            // The last eleven squares, the newest one in the lowest bit.
+            let last = 0u32
+            for c in 0..s.side {
+                let on = if flip { s.at(c, r) } else { s.at(r, c) }
+                let same = c > 0 && (last & 1 == 1) == on
+                run = if same { run + 1 } else { 1 }
+                if run == 5 { out += 3 } else if run > 5 { out += 1 }
+                last = (last << 1 | (if on { 1 } else { 0 })) & 0x7ff
+                if c >= 10 && (last == 0x5d0 || last == 0x05d) { out += 40 }
+            }
+        }
+        for c in 0..s.side {
+            let on = s.at(r, c)
+            if on { dark += 1 }
+            if r > 0 && c > 0 && s.at(r - 1, c) == on && s.at(r, c - 1) == on && s.at(r - 1, c - 1) == on { out += 3 }
+        }
+    }
+    let percent = 100 * dark / (s.side * s.side)
+    out + 10 * (far(percent, 50) / 5)
+}

@@ -1,0 +1,8 @@
+/// `qr`: turns a short text into the squares of a QR code. It does no I/O.
+Package {
+    name: "qr"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: []
+}

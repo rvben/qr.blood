@@ -1,0 +1,47 @@
+/// Each part against published worked examples. `make read` has whole codes read by the decoder of macOS.
+namespace qr
+
+test "QR: HELLO WORLD in version 1 has the data and the correction of the example" {
+    let data = data_of(std.bytes.of_str("HELLO WORLD"), 1, 16).get()?
+    assert data == [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17]
+    assert correction(data, generator(10)) == [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]
+}
+
+test "QR: the format and the version have the check bits of the tables" {
+    assert with_rest(0, 0x537, 10) ^ 0x5412 == 0b101010000010010
+    assert with_rest(5, 0x537, 10) ^ 0x5412 == 0b100000011001110
+    assert with_rest(7, 0x1f25, 12) == 0b000111110010010100
+}
+
+priv fn repeated(letter: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(letter) }
+    out
+}
+
+/// The most characters that fit in each version at level M, from the tables of capacities.
+test "QR: each version is used up to its capacity, and what is too long is refused" {
+    assert encode("") is .None
+    let capitals: [u64; 10] = [20, 38, 61, 90, 122, 154, 178, 221, 262, 311]
+    let bytes: [u64; 10] = [14, 26, 42, 62, 84, 106, 122, 152, 180, 213]
+    for i in 0..10u64 {
+        let side = 21 + 4 * i
+        let code = encode(repeated("A", capitals[i])).get()?
+        assert code.side == side
+        assert code.dark.len() == side * side
+        assert encode(repeated("a", bytes[i])).get()?.side == side
+        if i < 9 {
+            assert encode(repeated("A", capitals[i] + 1)).get()?.side == side + 4
+            assert encode(repeated("a", bytes[i] + 1)).get()?.side == side + 4
+        }
+    }
+    assert encode(repeated("A", 312)) is .None
+    assert encode(repeated("a", 214)) is .None
+}
+
+test "QR: any text gives a code or none" (seed: u64) {
+    let text = ""
+    for i in 0..seed % 60 { text.push(if (seed >> (i % 60)) & 1 == 1 { "é" } else { "7" }) }
+    let code = encode(text)
+    assert (code is .None) == text.is_empty()
+}

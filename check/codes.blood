@@ -1,0 +1,33 @@
+/// Prints for every text a line `= SIDE TEXT` and then the rows of its code as 0 and 1.
+namespace codes
+
+/// Texts of `unit` up to `most` characters, in steps that reach every version.
+priv fn some(unit: str, most: u64) -> Vec<str> {
+    let units = std.bytes.of_str(unit)
+    let out: Vec<str> = []
+    let text = ""
+    for i in 0..most {
+        let next: Option<str> = try std.text.from_utf8_slice(units[i % units.len()..i % units.len() + 1])
+        text.push(next ?? "?")
+        if i % 7 == 0 || i + 1 == most { out.push(text.clone()) }
+    }
+    out
+}
+
+fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let texts = some("DESK:K7QM-2XWP*192.0.2.10:47854*198.51.100.7:47854/ $%+", 311)
+    texts.append_move(some("desk:k7qm*[2001:db8::10]:47854, ~", 213))
+    texts.push("Café 日本")
+    for text in texts {
+        let .Some(code) = qr.encode(text) else {
+            std.sys.Stdio.write_out("! $text\n")?
+            continue
+        }
+        let out = "= ${code.side} $text\n"
+        for r in 0..code.side {
+            for c in 0..code.side { out.push(if code.dark[r * code.side + c] { "1" } else { "0" }) }
+            out.push("\n")
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

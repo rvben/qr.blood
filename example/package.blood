@@ -1,0 +1,9 @@
+/// Shows a QR code in the terminal: `make example`.
+Package {
+    name: "example"
+    src: "."
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "qr", source: .Path { path: ".." } }
+    ]
+}

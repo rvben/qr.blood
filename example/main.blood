@@ -1,0 +1,26 @@
+/// Shows the QR code of a web address in the terminal.
+namespace example
+
+/// Two spaces for a light square and two full blocks for a dark one, on a white background.
+priv fn drawn(code: qr.Code) -> str {
+    let out = ""
+    let all = code.side + 2 * qr.QUIET
+    for r in 0..all {
+        out.push("\x1b[30;107m")
+        for c in 0..all {
+            let inside = r >= qr.QUIET && c >= qr.QUIET && r < qr.QUIET + code.side && c < qr.QUIET + code.side
+            let dark = inside && code.dark[(r - qr.QUIET) * code.side + c - qr.QUIET]
+            out.push(if dark { "██" } else { "  " })
+        }
+        out.push("\x1b[0m\n")
+    }
+    out
+}
+
+fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(code) = qr.encode("https://example.org/") else {
+        std.sys.Stdio.write_out("This text is empty or too long.\n")?
+        return
+    }
+    std.sys.Stdio.write_out(drawn(code))?
+}

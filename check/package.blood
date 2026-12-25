@@ -1,0 +1,9 @@
+/// Prints codes of `qr`, so that a decoder that is not ours can read them. `make read`.
+Package {
+    name: "codes"
+    src: "."
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "qr", source: .Path { path: ".." } }
+    ]
+}

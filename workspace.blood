@@ -1,0 +1,4 @@
+/// The library is at the top, so that others can add it without a path.
+Workspace {
+    members: [".", "check", "example"]
+}
